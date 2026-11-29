@@ -1,0 +1,7 @@
+runtimeClassName: nvidia
+nodeSelector:
+  personal-vllm.io/lab: "true"
+tolerations:
+  - {key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}
+  - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+  - {key: CriticalAddonsOnly, operator: Exists}

@@ -32,8 +32,8 @@ INSTANCE = os.getenv("VAST_INSTANCE_ID", "")
 AUTO = os.getenv("VAST_AUTOSTART", "false").lower() == "true"
 LEASE = int(os.getenv("VAST_LEASE_SECONDS", "1800"))
 IDLE = int(os.getenv("VAST_IDLE_SECONDS", "180"))
-RATE = float(os.getenv("VAST_RATE_USD_HOUR", "0.30"))
-VAST_GPU_COUNT = int(os.getenv("VAST_GPU_COUNT", "2"))
+RATE = float(os.getenv("VAST_RATE_USD_HOUR", "0"))
+VAST_GPU_COUNT = int(os.getenv("VAST_GPU_COUNT", "1"))
 MAX_OUTPUT = 4096
 VAST_NAMES = [name for name in PROFILES if name.endswith("-vast")]
 K8S = None
@@ -51,9 +51,13 @@ def reserve(provider, dollars, ceiling):
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     with contextlib.closing(db()) as c:
         c.execute("BEGIN IMMEDIATE")
-        used = c.execute("SELECT COALESCE(SUM(amount),0) FROM reservations WHERE month=? AND provider=?",
-                         (month, provider)).fetchone()[0]
-        if used + dollars > ceiling + 1e-9:
+        total, provider_total = c.execute(
+            "SELECT COALESCE(SUM(amount), 0), "
+            "COALESCE(SUM(CASE WHEN provider=? THEN amount ELSE 0 END), 0) "
+            "FROM reservations WHERE month=?", (provider, month)
+        ).fetchone()
+        shared_limit = float(os.getenv("MONTHLY_COMPUTE_LIMIT", "15"))
+        if not (total + dollars <= shared_limit + 1e-9 and provider_total + dollars <= ceiling + 1e-9):
             c.rollback()
             raise HTTPException(429, "Conservative monthly compute allowance exhausted")
         row = c.execute("INSERT INTO reservations VALUES (?,?,?)", (month, provider, dollars))
@@ -118,6 +122,11 @@ async def watchdog():
 @asynccontextmanager
 async def lifespan(app):
     global K8S, CURRENT, DEADLINE
+    if os.getenv("BRIDGE_MODAL_ONLY") == "1":
+        if AUTO:
+            raise RuntimeError("Modal-only sessions require Vast autostart to be disabled")
+        yield
+        return
     config.load_incluster_config()
     K8S = client.AppsV1Api()
     with contextlib.closing(db()) as c:
@@ -180,7 +189,7 @@ async def ensure_vast(name):
         await stop()
     if not CURRENT:
         reserve("vast", RATE * (LEASE + 120) / 3600,
-                float(os.getenv("VAST_MONTHLY_COMPUTE_LIMIT", "23")))
+                float(os.getenv("VAST_MONTHLY_COMPUTE_LIMIT", "15")))
         CURRENT, DEADLINE = name, time.time() + LEASE
         persist(CURRENT, DEADLINE)
         try:
@@ -256,7 +265,7 @@ async def completion(name: str, request: Request):
             # This estimate can overcount overlapping requests and is not a billing cap.
             modal_rate = float(os.getenv("MODAL_" + name.upper() + "_RATE", str(p["rate"])))
             modal_reservation = reserve("modal", modal_rate * 2820 / 3600,
-                                        float(os.getenv("MODAL_MONTHLY_ESTIMATE_LIMIT", "25")))
+                                        float(os.getenv("MODAL_MONTHLY_ESTIMATE_LIMIT", "15")))
             modal_started = time.monotonic()
         session = httpx.AsyncClient(timeout=httpx.Timeout(1200, connect=20), follow_redirects=False)
         upstream = await session.send(session.build_request("POST", url + "/chat/completions",

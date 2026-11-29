@@ -7,7 +7,9 @@ inference APIs, no SGLang, no Jupyter, no simulated GPU workloads. Cloud APIs
 for provisioning hardware are allowed.
 
 ## Architecture and decisions
-- Persistent K3s control plane on an existing CPU VPS; private Tailscale network.
+- Assume zero owned GPUs. Use a session-only loopback gateway on the CPU workstation for Modal. Bring up K3s only for a planned rental lab.
+  Start with Modal general for bursty chat and quality-vast for a booked KVM session.
+  Keep single-GPU/cache-off/TP2 labs opt-in and run them on rented hardware.
 - Open WebUI for web/iPhone, LiteLLM as the unified authenticated API, bridge for
   private Modal authentication and Vast lifecycle/admission.
 - Modal: own weights, serverless multi-model and intra-host TP, scale to zero.
@@ -22,7 +24,7 @@ for provisioning hardware are allowed.
   configurations are included but must be validated before use.
 
 ## Spending / security
-Budget: USD 20–30 personal funds/month, separate Modal credits if available.
+Budget: USD 20 total personal funds/month including the CPU host, disk, traffic and tax, separate Modal credits if available.
 Never rent, create, restart or deploy paid GPU resources without explicit user
 approval. Never assume credits, GPU prices or availability. A local conservative
 reservation ledger is not a billing cap. Confirm provider-native limits and

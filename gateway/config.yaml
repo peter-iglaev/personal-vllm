@@ -9,6 +9,11 @@ model_list:
       model: openai/coding
       api_base: http://bridge:8080/coding/v1
       api_key: os.environ/BRIDGE_KEY
+  - model_name: quality-vast
+    litellm_params:
+      model: openai/quality
+      api_base: http://bridge:8080/quality-vast/v1
+      api_key: os.environ/BRIDGE_KEY
   - model_name: coding-vast
     litellm_params:
       model: openai/coding

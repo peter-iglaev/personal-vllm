@@ -26,7 +26,7 @@ def launch(profile):
                       "--tensor-parallel-size", str(p["tp"]),
                       "--pipeline-parallel-size", str(p["pp"]),
                       "--max-model-len", str(p["context"]), "--gpu-memory-utilization", "0.88",
-                      "--max-num-seqs", "4", "--enable-prefix-caching", *p["extra"]])
+                      "--max-num-seqs", "4", "--enable-prefix-caching", *(["--revision", p["revision"]] if "revision" in p else []), *p["extra"]])
 
 @APP.function(image=IMAGE, gpu=PROFILES["general"]["modal_gpu"], cpu=4, memory=16384,
               volumes=volumes("general"), min_containers=0, max_containers=1,

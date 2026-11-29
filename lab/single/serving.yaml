@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: personal-llm
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: personal-llm}
+  template:
+    metadata:
+      labels: {app: personal-llm}
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      nodeSelector: {personal-vllm.io/lab: "true"}
+      tolerations:
+        - {key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}
+      containers:
+        - name: engine
+          image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+          command: [vllm, serve]
+          args:
+            - /model
+            - --served-model-name=personal
+            - --dtype=half
+            - --max-model-len=4096
+            - --max-num-seqs=8
+            - --gpu-memory-utilization=0.85
+            - $(CACHE_FLAG)
+            - --tensor-parallel-size=$(TP_SIZE)
+          env:
+            - {name: TP_SIZE, value: "1"}
+            - {name: CACHE_FLAG, value: "--enable-prefix-caching"}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: VLLM_NO_USAGE_STATS, value: "1"}
+            - name: VLLM_API_KEY
+              valueFrom: {secretKeyRef: {name: personal-llm-auth, key: token}}
+          ports: [{name: http, containerPort: 8000}]
+          resources:
+            requests: {cpu: "2", memory: 6Gi}
+            limits: {nvidia.com/gpu: 1}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: weights, mountPath: /model, readOnly: true}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: weights
+          hostPath: {path: /opt/personal-vllm/models/personal, type: Directory}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: personal-llm
+  labels: {monitoring: vllm}
+spec:
+  type: ClusterIP
+  selector: {app: personal-llm}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: personal-llm
+spec:
+  podSelector:
+    matchLabels: {app: personal-llm}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports: [{port: 8000, protocol: TCP}]

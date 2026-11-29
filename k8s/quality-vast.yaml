@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: quality-vast, namespace: inference}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: quality-vast}}
+  template:
+    metadata: {labels: {app: quality-vast}}
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      nodeSelector: {personal-vllm.io/role: gpu, personal-vllm.io/provider: vast}
+      tolerations:
+        - {key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}
+      containers:
+        - name: vllm
+          image: ${VLLM_IMAGE}
+          args: ["--model","cyankiwi/Qwen3.8-27B-AWQ-INT4","--revision","e3a700906e6a73ba4290b1873dc2ba8198527ab5","--served-model-name","quality","--host","0.0.0.0","--port","8000","--tensor-parallel-size","1","--pipeline-parallel-size","1","--max-model-len","8192","--gpu-memory-utilization","0.88","--max-num-seqs","1","--enable-prefix-caching","--reasoning-parser","qwen3","--enable-auto-tool-choice","--tool-call-parser","qwen3_xml"]
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+          ports: [{containerPort: 8000}]
+          startupProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: weights, mountPath: /root/.cache/huggingface}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: weights
+          hostPath: {path: /opt/personal-vllm/models, type: DirectoryOrCreate}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 8Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: quality-vast, namespace: inference, labels: {app: quality-vast, monitoring: vllm}}
+spec:
+  selector: {app: quality-vast}
+  ports: [{name: http, port: 8000, targetPort: 8000}]
