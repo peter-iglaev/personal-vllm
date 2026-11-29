@@ -84,6 +84,8 @@ shell syntax; it does not launch models.
 
 ## 2. CPU control plane
 
+If no suitable VPS exists, an optional [Hetzner Terraform module](infra/terraform/README.md) is provided. Do not apply it until costs and the plan are approved.
+
 On a dedicated VPS, clone this repo, install Helm/gettext, then run:
 
     bash scripts/bootstrap-master.sh
@@ -211,8 +213,9 @@ verify provider state. Never bypass it for normal use.
 
 - TP: default two GPUs on one machine, each holding weight shards. Check
   topology and NCCL transport, avoid PCIe bottlenecks.
-- PP: split transformer layers between hosts using Ray/KubeRay. See the
-  opt-in upstream chart procedure in [distributed](distributed/README.md).
+- PP: split transformer layers between hosts using Ray/KubeRay. An opt-in
+  [two-host Helm profile](distributed/pp-values.yaml) and render/deploy script
+  are included; see [distributed](distributed/README.md).
 - DP: independent model replicas and request balancing. The optional
   [gateway example](distributed/gateway-replica-example.yaml) demonstrates
   same-model routes. Native vLLM DP is a separate supported-model experiment.
