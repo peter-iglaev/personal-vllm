@@ -10,6 +10,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.35.0
       - run: pip install pyyaml pytest
       - run: make validate
       - run: pytest -q tests

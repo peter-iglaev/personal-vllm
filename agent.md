@@ -7,7 +7,8 @@ inference APIs, no SGLang, no Jupyter, no simulated GPU workloads. Cloud APIs
 for provisioning hardware are allowed.
 
 ## Architecture and decisions
-- Persistent K3s control plane on an existing CPU VPS; private Tailscale network.
+- Default to the provider-independent private lab in lab/single. Use one GPU, local weights and native prefix caching; benchmark cache-off and same-host TP2 with the identical workload. The Modal/Vast architecture below is optional.
+- Optional cloud path: persistent K3s control plane on an existing CPU VPS; private Tailscale network.
 - Open WebUI for web/iPhone, LiteLLM as the unified authenticated API, bridge for
   private Modal authentication and Vast lifecycle/admission.
 - Modal: own weights, serverless multi-model and intra-host TP, scale to zero.

@@ -1,277 +1,162 @@
-# Personal vLLM Cloud
+# Personal vLLM cluster
 
-Self-hosted, multi-model and multi-provider LLM inference for daily use and
-hands-on AI infrastructure engineering. One engine: **vLLM**. No external
-LLM inference providers. Target personal spend: USD 20–30/month, plus any
-verified free Modal credits. No notebooks or simulated GPUs.
+Run your own chat model on a private K3s cluster. Start with one Linux machine
+as both control plane and GPU worker. Chat clients connect through an
+authenticated Kubernetes port-forward to vLLM. Weights and prompts stay on
+the worker during inference. The setup downloads a public model and a container
+image once. It needs no inference subscription, provider account or cloud controller.
 
-## Architecture
-
-```mermaid
-flowchart TD
-  C[Web / iPhone / IDE / Hermes] --> W[Open WebUI]
-  C --> G[LiteLLM]
-  W --> G
-  subgraph VPS[Persistent CPU VPS / K3s]
-    W
-    G --> B[Private bridge + admission ledger]
-    P[Prometheus / Grafana]
-  end
-  B --> M[Modal serverless: vLLM]
-  B --> V[Vast KVM GPU worker: vLLM]
-  M --> M1[General: one GPU]
-  M --> M2[Coding: two GPUs, TP2]
-  V --> V1[Coding or fast: two GPUs, TP2]
-  V --> V2[Large: four GPUs, TP4]
-  B -. start / stop dedicated VM .-> V
-  P -. scrape running Kubernetes vLLM .-> V
+```
+terminal / IDE  →  localhost:8000  →  kubectl port-forward  →  vLLM  →  GPU
+                                                              ↑
+                                                   local read-only weights
 ```
 
-Modal runs our vLLM, but is not a K3s worker. Vast KVM workers are actual K3s
-nodes. Ray/PP experiments stay within a fast private network at one provider.
-Independent replicas may be balanced across clouds; never assume shared VRAM.
+The base serves Qwen3-4B-Instruct-2507 in FP16 with a 4096-token context,
+continuous batching and automatic prefix caching. This small instruction model
+leaves room to study serving overhead and test Russian chat or coding prompts.
+Assess answer quality on your own tasks before choosing a larger daily model.
+The optional [cloud architecture](CLOUD.md) covers the separate Modal/Vast,
+WebUI and gateway setup. All commands below use only the private lab.
 
-## Status and limitations
+## Hardware and cost
 
-This repository contains deployable configuration and scripts, not a verified
-live deployment. No paid instances have been started by adding these files.
-Model/GPU compatibility, tool parsers, image availability and version
-compatibility require real smoke tests. The 120B profile needs more than 48 GB;
-it is opt-in. The bridge does not provision a fresh Vast VM: it wakes and stops
-a manually selected dedicated KVM instance. Stop is not destroy. Persistent
-disk fees, startup delays, taxes and provider interruptions may apply. The
-reservation ledger conservatively limits admissions, not actual invoices.
-Set provider-native limits separately. A provider-side emergency stop is
-required if the VPS/controller is down.
+Use an available NVIDIA card first. A starting **estimate** is an Ampere or newer
+GPU with 16 GB VRAM, 32 GB system RAM and SSD space for weights, a large CUDA
+image and temporary files. The 4B FP16 weights alone occupy roughly 8 GB;
+activations, CUDA graphs and the KV cache need extra space. Check available
+VRAM and engine startup logs on the actual card. The image uses CUDA 13;
+check driver compatibility before fetching it. For smaller cards, stage a
+smaller supported instruction model in the same directory and record its revision.
 
-## Profiles
+An owned GPU's incremental energy cost is measured wall power in kW × running
+hours × local electricity price. Include idle hours for a machine left on.
+Without a GPU, keep the CPU control plane on existing hardware and attach a
+manually rented Linux GPU VM for a bounded session over a private network.
+For a monthly target of USD 20–30, available GPU hours equal
+(budget minus VPS, disk and other fixed charges) / the quoted whole-host hourly
+rate. For example, a $25 budget with $5 of fixed costs and a hypothetical
+$0.50/hour whole-host rate allows 40 hours before tax. Check the quote for both
+cards before a TP2 session. A second GPU is
+only needed for that experiment. Scaling a Kubernetes Deployment to zero
+releases the GPU allocation; stop the rented VM separately and verify billing.
 
-| Gateway alias | Weights | Compute | TP / PP |
-| --- | --- | --- | --- |
-| general | Qwen3.8-27B AWQ | Modal L40S | 1 / 1 |
-| coding | Nanbeige4.3-33B INT4 | Modal 2 A10 | 2 / 1 |
-| coding-vast | same Nanbeige | Vast 2 RTX 3090 | 2 / 1 |
-| fast-vast | Qwen3.6-35B-A3B AWQ | Vast 2 RTX 3090 | 2 / 1 |
-| large-vast | GPT-OSS 120B MXFP4 | dedicated 4-GPU 96 GB host | 4 / 1 |
+## Bring up one node
 
-Model card recommendations are not verified launch results. See
-[profiles](models/profiles.json). Only one Vast model is active at a time.
-The controller rejects conflicting requests and profiles exceeding VAST_GPU_COUNT.
-Set the actual physical GPU count before enabling auto-wake. Adjust the profile and deployment together.
+1. Use a private Linux K3s cluster with kubectl, Helm, an NVIDIA driver and
+   NVIDIA Container Toolkit on the GPU node. For a new dedicated single machine,
+   install the driver and toolkit first, then bootstrap K3s using the private
+   network procedure in [the control-plane guide](CLOUD.md#2-cpu-control-plane).
+   K3s discovers the NVIDIA runtime on startup. Verify the active kubeconfig
+   points to your cluster. The lab uses label `personal-vllm.io/lab=true` for
+   scheduling. On the **single machine**, keep the control role so the optional
+   monitoring stack can also run there. With separate nodes, use the same lab
+   label on the GPU worker and keep the control role on the CPU node.
 
-## 1. Local prerequisites
+   ```bash
+   nvidia-smi
+   kubectl config current-context
+   kubectl get nodes
+   kubectl get runtimeclass nvidia
+   NODE=your-gpu-node  # replace with the Kubernetes node name
+   kubectl label node "$NODE" personal-vllm.io/lab=true nvidia.com/gpu.present=true --overwrite
+   helm repo add nvdp https://nvidia.github.io/k8s-device-plugin --force-update
+   helm repo update nvdp
+   # For a cluster without an existing device plugin or GPU Operator
+   helm upgrade --install lab-device-plugin nvdp/nvidia-device-plugin -n gpu-system \
+     --create-namespace -f lab/device-plugin-values.yaml
+   kubectl get node "$NODE" -o 'jsonpath={.status.allocatable.nvidia\.com/gpu}{"\n"}'
+   ```
 
-On an admin workstation: Git, Python 3.12+, kubectl, Helm, curl, openssl and
-gettext/envsubst. Use Ubuntu for the VPS and GPU VM. Run commands from repo root.
+   Continue once the node advertises at least one GPU. See the
+   [K3s runtime instructions](https://docs.k3s.io/advanced#nvidia-container-runtime-support).
 
-    git clone https://github.com/peter-iglaev/personal-vllm.git
-    cd personal-vllm
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements-dev.txt vastai
-    cp .env.example .env
-    chmod 600 .env
-    openssl rand -hex 32
-    openssl rand -hex 32
-    openssl rand -hex 32
-    make validate
+2. On the **GPU node**, use the Hugging Face CLI to stage a complete, pinned
+   snapshot. Keep this directory dedicated to one revision and readable by the
+   container. For multiple eligible nodes, stage the same files on each.
 
-Put the three independent values into GATEWAY_KEY, BRIDGE_KEY and
-WEBUI_SECRET_KEY. Never paste keys into Git or shared chat. Review the image
-tags and resolve immutable digests before a long-lived deployment.
-make validate checks Python syntax, YAML structure, profile consistency and
-shell syntax; it does not launch models.
+   ```bash
+   sudo install -d -o "$(id -u)" /opt/personal-vllm/models/personal
+   hf download Qwen/Qwen3-4B-Instruct-2507 \
+     --revision cdbee75f17c01a7cc42f958dc650907174af0554 \
+     --local-dir /opt/personal-vllm/models/personal
+   ```
 
-## 2. CPU control plane
+   [Model card](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)
 
-If no suitable VPS exists, an optional [Hetzner Terraform module](infra/terraform/README.md) is provided. Do not apply it until costs and the plan are approved.
+3. Create the namespace and a private key once. From the repository root,
+   deploy the base profile, then open a loopback-only port-forward. The
+   Service has no external address. The ingress policy allows scraping from
+   the monitoring namespace on a cluster enforcing NetworkPolicy.
 
-On a dedicated VPS, clone this repo, install Helm/gettext, then run:
+   ```bash
+   kubectl create namespace inference --dry-run=client -o yaml | kubectl apply -f -
+   openssl rand -hex 32 | tr -d '\n' | kubectl -n inference create secret generic personal-llm-auth --from-file=token=/dev/stdin
+   kubectl apply -k lab/single
+   kubectl -n inference rollout status deploy/personal-llm --timeout=15m
+   kubectl -n inference port-forward svc/personal-llm 8000:8000
+   ```
 
-    bash scripts/bootstrap-master.sh
-    kubectl get nodes -o wide
+4. In another shell, send a chat request. IDEs with OpenAI-compatible clients
+   can use the same local base URL `http://127.0.0.1:8000/v1`, key and model
+   name `personal`.
 
-This installs Tailscale, K3s, a private node IP and labels the CPU node.
-If K3s already exists, do not reinstall it: use its kubeconfig and label the
-appropriate CPU node personal-vllm.io/role=control. Restrict the API and all
-K3s node ports to the tailnet; allow node-to-node Flannel VXLAN UDP 8472 and
-required K3s ports only inside that trusted network. Ensure the tailnet ACL
-allows peer connections. Check disk space for images, logs and WebUI history.
-K3s docs: https://docs.k3s.io/installation/requirements
-Network: https://docs.k3s.io/networking/distributed-multicloud
+   ```bash
+   KEY="$(kubectl -n inference get secret personal-llm-auth -o jsonpath='{.data.token}' | base64 -d)"
+   curl --fail-with-body http://127.0.0.1:8000/v1/chat/completions \
+     -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+     -d '{"model":"personal","messages":[{"role":"user","content":"Почему KV-кэш занимает память?"}],"max_tokens":256}'
+   ```
 
-## 3. Modal: two private model deployments
+## Experiments for an inference engineering portfolio
 
-Register at https://modal.com, verify the actual credit allowance and set a
-workspace spending limit before deployment. No assumed promotional credits.
+GoodData's Sr. Inference Engineer role calls for Kubernetes, batching, prefix
+caching, parallelism and measurements of latency, throughput per GPU and cost
+per answer. Use this sequence to produce a reproducible comparison.
+[Job description](https://jobs.ashbyhq.com/gooddata/bd37f7fc-4a58-4661-babd-62ac60fdf8e2)
 
-    modal setup
-    make modal
-    modal app list
-    modal app logs personal-vllm
+| Compare | Keep fixed | Question |
+| --- | --- | --- |
+| `lab/cache-off` vs `lab/single`, concurrency 1 | Same 4 long prefixes, 64 requests, same seed and output length | Does reusing prefill reduce p95 time to first token (TTFT)? |
+| `lab/single`, concurrency 1 vs 8 | Same GPU, cache policy and input trace | Where does batching improve output tokens/s at the cost of per-request latency? |
+| `lab/single` vs `lab/tp2`, concurrency 8 | Same model and same two-card host, compare one allocated GPU to two | Does sharding each layer across both GPUs beat the cost of collectives for this small model? |
 
-The two web functions start vLLM with their own model, GPU count and TP
-configuration. min_containers=0 / max_containers=1, idle window 60 seconds.
-Separate persistent volumes cache weights and compiled kernels. Deployment
-does not constitute successful inference. Set the HTTPS URLs printed by
-Modal and workspace proxy token in .env. URLs must be official modal.run or
-modal.direct endpoints. See https://modal.com/docs/sdk/py/latest/web_server.
+For each trial apply one profile, start with a fresh engine to clear its in-memory
+KV cache, and keep the server free of other traffic. The weights survive restarts.
+For TP2, inspect `nvidia-smi topo -m` and ensure *one node* advertises two
+compatible GPUs. A two-card request stays Pending if the cards are on separate nodes.
 
-## 4. Vast: real GPU worker
+```bash
+kubectl apply -k lab/single       # or lab/cache-off or lab/tp2
+kubectl -n inference rollout restart deployment/personal-llm
+bash benchmarks/lab.sh 1         # or 8
+```
 
-Use a dedicated VM and verify KVM support, hourly TOTAL (not per GPU), disk
-fees, GPU count, reliability, network and RAM. For discovery only:
+The script runs the image's own benchmark client in the serving pod, uses the
+local tokenizer, and saves JSON plus before/after Prometheus counters, GPU IDs
+and the pod spec under `results/`. The client shares host CPU with the server;
+keep that placement constant. Inspect p95 TTFT, time per output token (TPOT),
+end-to-end latency, completed requests and output tokens/s divided by allocated
+GPUs. For cache reuse divide the increase in prefix-cache hit tokens by the
+increase in queried tokens when the denominator is positive. Record model revision,
+GPU topology, driver, idle/load wall power or rental price and cost per completed
+answer. Repeat each trial at least three times and report the spread. Keep cold
+startup, quality of real answers and synthetic load measurements separate.
 
-    set -a; source .env; set +a
-    bash scripts/vast-search.sh
+Inspect live metrics through the same port-forward at `/metrics`. For time
+series, the existing `make monitor` installs Prometheus/Grafana on a node
+labelled `personal-vllm.io/role=control` and discovers this Service.
+The next experiment after TP is two independent replicas for concurrent users;
+a replica has its own KV cache. The [Ray pipeline example](distributed/README.md)
+is a separate multi-node lab for access to a fast interconnect.
 
-In the Vast console choose a suitable Ubuntu KVM offer, not a Docker
-container. Start it only after approval. On that GPU host, install compatible
-NVIDIA driver and NVIDIA Container Toolkit according to the vendor:
-https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+## Stop and verify
 
-    nvidia-smi
-    nvidia-smi topo -m
+```bash
+kubectl -n inference scale deploy/personal-llm --replicas=0
+kubectl -n inference get pods -l app=personal-llm
+```
 
-On master, privately obtain the join token:
-
-    sudo cat /var/lib/rancher/k3s/server/node-token
-
-On GPU VM, export MASTER_IP (master Tailscale IPv4) and K3S_TOKEN securely,
-clone the repo and run:
-
-    bash scripts/join-worker.sh
-
-On master:
-
-    kubectl get nodes -o wide
-    make gpu-plugin
-    kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu'
-
-This makes physical GPUs visible to Kubernetes. The default is the minimal
-Device Plugin for preinstalled drivers/toolkit. The optional
-scripts/gpu-operator.sh is an alternative, not a second plugin. See
-https://docs.k3s.io/advanced and https://github.com/NVIDIA/k8s-device-plugin.
-
-Stop the dedicated VM from the provider console once joining is verified.
-Enter its numeric instance ID, actual hourly all-in compute rate and Vast
-API key in .env on the CPU host. Keep VAST_AUTOSTART=false until manual
-start/stop verification and budget review; then set it true and redeploy.
-
-## 5. Deploy the CPU services and dormant GPU workloads
-
-Copy the filled .env to the VPS securely, not through Git.
-
-    make deploy
-    kubectl -n inference get pods,svc,pvc
-    kubectl -n inference get deployments
-
-This creates namespaces, secrets, ConfigMaps, persistent volumes, limited
-RBAC, CPU services and zero-replica GPU Deployments. The bridge handles
-private Modal proxy headers, static model discovery without GPU wake,
-streaming and Vast lifecycle. LiteLLM exposes all model aliases. No
-automatic fallback is enabled; model discovery does not trigger inference.
-
-For initial setup use a private port-forward on the VPS or SSH tunnel:
-
-    kubectl -n inference port-forward svc/webui 8080:8080
-    kubectl -n inference port-forward svc/litellm 4000:4000
-
-Run separate terminals. Register the first WebUI admin privately. Change
-ENABLE_SIGNUP to false in k8s/control.yaml, then redeploy before exposing
-to other devices. Use Tailscale Serve with a persistent local port-forward
-or a private ingress. Never enable Funnel or expose unauthenticated endpoints.
-
-    sudo tailscale serve --bg http://127.0.0.1:8080
-
-Open the tailnet HTTPS URL in Safari or a compatible mobile client. On IDE/
-Hermes use the authenticated LiteLLM URL, not the raw vLLM endpoint. An
-OpenAI-compatible wire protocol is not a call to OpenAI's inference service.
-
-## 6. First real requests (incur GPU usage)
-
-Only after budget settings and credentials are verified:
-
-    set -a; source .env; set +a
-    bash benchmarks/smoke.sh general
-    bash benchmarks/smoke.sh coding
-
-Inspect first-token latency, response, actual provider costs and idle shutdown.
-The Vast profiles are available after the dedicated worker has been prepared,
-stopped and auto-wake enabled:
-
-    bash benchmarks/smoke.sh coding-vast
-
-On first request the bridge reserves a bounded lease, starts the selected
-VM, scales the chosen deployment and waits for readiness. It streams vLLM's
-response. The idle watchdog scales down and stops the VM, or forcibly ends
-the session on lease expiry. A failed stop is retried. A restart attempts
-cleanup of the persisted lease. Keep the controller online and independently
-verify provider state. Never bypass it for normal use.
-
-## 7. Parallelism and advanced serving
-
-- TP: default two GPUs on one machine, each holding weight shards. Check
-  topology and NCCL transport, avoid PCIe bottlenecks.
-- PP: split transformer layers between hosts using Ray/KubeRay. An opt-in
-  [two-host Helm profile](distributed/pp-values.yaml) and render/deploy script
-  are included; see [distributed](distributed/README.md).
-- DP: independent model replicas and request balancing. The optional
-  [gateway example](distributed/gateway-replica-example.yaml) demonstrates
-  same-model routes. Native vLLM DP is a separate supported-model experiment.
-- Prefix caching enabled. llm-d/LMCache/KEDA integrations are not yet installed.
-- Model configurations must be updated together with resource requests; no
-  automatic conversion from model size to guaranteed fit.
-
-## 8. Monitoring and quality
-
-    make monitor
-    kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
-
-The ServiceMonitor scrapes live Vast vLLM pods without waking stopped GPUs.
-For GPU metrics on supported hardware, install DCGM exporter separately:
-
-    helm repo add nvidia-dcgm https://nvidia.github.io/dcgm-exporter/helm-charts
-    helm upgrade --install dcgm nvidia-dcgm/dcgm-exporter -n monitoring -f monitoring/dcgm-values.yaml
-
-Check chart schema and RTX metric support. Modal metrics remain in its
-dashboard; never scrape dormant Modal HTTP endpoints. For performance,
-port-forward the already running vLLM service (only during approved lease)
-and run benchmarks/serve.sh from a vLLM-compatible environment. Evaluate
-benchmarks/tasks.jsonl against actual outputs, recording model revision,
-quantization, hardware, TP/PP/DP, context length, TTFT, TPOT, p95/p99 and
-cost. Do not claim Opus parity from model card scores.
-
-## 9. Budget and teardown
-
-Modal and Vast budgets are separate. Configure actual workspace limits and
-prepaid balance where possible. The bridge reserves pessimistically per Modal request and per Vast lease.
-Completed Modal requests settle to measured wall time plus a two-minute buffer;
-failed requests retain the full reservation. Vast reservations are not refunded.
-These estimates can overcount concurrency and persist on disk. It may refuse requests before actual credits run out.
-The settings are an admission limit, not a provider hard cap. Adjust only
-after reconciling the actual invoice. Storage and taxes are outside estimates.
-No automatic cross-provider fallback by default.
-
-    make stop
-    modal app stop personal-vllm
-
-The stop target disables the bridge, scales down workloads and stops the
-dedicated Vast VM. Verify stopped state and charges in both provider consoles.
-Destroy a Vast instance only with explicit approval (discards local weights).
-Delete unused Modal volumes only if their contents are disposable. Back up
-WebUI and ledger PVCs before deleting the Kubernetes namespace.
-
-## References
-
-- https://docs.vllm.ai/en/stable/serving/parallelism_scaling/
-- https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/
-- https://modal.com/blog/how-to-deploy-vllm
-- https://docs.vast.ai/
-- https://docs.litellm.ai/docs/routing
-- https://docs.openwebui.com/reference/env-configuration/
-- https://huggingface.co/Nanbeige/Nanbeige4.3-33B-INT4
-- https://huggingface.co/cyankiwi/Qwen3.8-27B-AWQ-INT4
-
-Read [agent.md](agent.md) for project decisions and mandatory safety rules.
-
+Reapply a profile to serve again. Downloaded weights remain on disk. Offline CI
+checks manifest rendering and configuration consistency. GPU compatibility,
+model quality and performance require measurements on the selected hardware.

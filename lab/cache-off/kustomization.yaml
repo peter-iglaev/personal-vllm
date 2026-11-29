@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../single
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: personal-llm
+        namespace: inference
+      spec:
+        template:
+          spec:
+            containers:
+              - name: engine
+                env:
+                  - {name: CACHE_FLAG, value: "--no-enable-prefix-caching"}
