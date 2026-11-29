@@ -33,6 +33,7 @@ AUTO = os.getenv("VAST_AUTOSTART", "false").lower() == "true"
 LEASE = int(os.getenv("VAST_LEASE_SECONDS", "1800"))
 IDLE = int(os.getenv("VAST_IDLE_SECONDS", "180"))
 RATE = float(os.getenv("VAST_RATE_USD_HOUR", "0.30"))
+VAST_GPU_COUNT = int(os.getenv("VAST_GPU_COUNT", "2"))
 MAX_OUTPUT = 4096
 VAST_NAMES = [name for name in PROFILES if name.endswith("-vast")]
 K8S = None
@@ -55,8 +56,14 @@ def reserve(provider, dollars, ceiling):
         if used + dollars > ceiling + 1e-9:
             c.rollback()
             raise HTTPException(429, "Conservative monthly compute allowance exhausted")
-        c.execute("INSERT INTO reservations VALUES (?,?,?)", (month, provider, dollars))
+        row = c.execute("INSERT INTO reservations VALUES (?,?,?)", (month, provider, dollars))
         c.commit()
+        return row.lastrowid
+
+def settle(reservation, amount):
+    """Adjust a reservation only after a completed response; not invoice reconciliation."""
+    with contextlib.closing(db()) as c, c:
+        c.execute("UPDATE reservations SET amount=? WHERE rowid=?", (max(0, amount), reservation))
 
 def persist(profile, deadline):
     with contextlib.closing(db()) as c, c:
@@ -162,6 +169,9 @@ async def ensure_vast(name):
     global CURRENT, DEADLINE, LAST
     if not AUTO or not INSTANCE.isdigit():
         raise HTTPException(503, "Vast automatic wake is disabled; configure a dedicated instance")
+    p = profile(name)
+    if p["tp"] * p["pp"] > VAST_GPU_COUNT:
+        raise HTTPException(409, "Requested profile exceeds the configured GPU count; no VM started")
     if CURRENT and time.time() >= DEADLINE:
         await stop()
     if CURRENT and CURRENT != name:
@@ -211,6 +221,9 @@ async def completion(name: str, request: Request):
     data["model"] = p["alias"]
     is_vast = name.endswith("-vast")
     counted = False
+    modal_reservation = None
+    modal_started = None
+    modal_rate = None
     session = None
     upstream = None
     try:
@@ -230,10 +243,13 @@ async def completion(name: str, request: Request):
                        "Modal-Secret": os.getenv("MODAL_PROXY_SECRET", "")}
             if not all(headers.values()):
                 raise HTTPException(503, "Modal proxy authentication missing")
-            # Conservative per-request estimate: up to 20 min plus idle tail.
-            # Actual startup/termination costs and provider limits remain separate.
-            reserve("modal", float(os.getenv("MODAL_" + name.upper() + "_RATE", str(p["rate"]))) * 1260 / 3600,
-                    float(os.getenv("MODAL_MONTHLY_ESTIMATE_LIMIT", "25")))
+            # Hold a conservative 47-minute estimate until the response finishes.
+            # Then account for observed wall time plus a two-minute idle buffer.
+            # This estimate can overcount overlapping requests and is not a billing cap.
+            modal_rate = float(os.getenv("MODAL_" + name.upper() + "_RATE", str(p["rate"])))
+            modal_reservation = reserve("modal", modal_rate * 2820 / 3600,
+                                        float(os.getenv("MODAL_MONTHLY_ESTIMATE_LIMIT", "25")))
+            modal_started = time.monotonic()
         session = httpx.AsyncClient(timeout=httpx.Timeout(1200, connect=20), follow_redirects=False)
         upstream = await session.send(session.build_request("POST", url + "/chat/completions",
                                       json=data, headers=headers), stream=True)
@@ -267,10 +283,12 @@ async def completion(name: str, request: Request):
             try:
                 async for chunk in upstream.aiter_bytes():
                     yield chunk
+                if modal_reservation is not None:
+                    settle(modal_reservation, modal_rate * (time.monotonic() - modal_started + 120) / 3600)
             finally:
                 await release()
         return StreamingResponse(stream(), media_type=upstream.headers.get("content-type", "application/json"))
-    except Exception:
+    except BaseException:
         if upstream:
             await upstream.aclose()
         if session:
