@@ -5,11 +5,15 @@ from pathlib import Path
 import modal
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = json.loads((ROOT / "models/profiles.json").read_text())
+PROFILE_FILE = ROOT / "models/profiles.json"
+if not PROFILE_FILE.exists():
+    PROFILE_FILE = Path("/config/profiles.json")
+PROFILES = json.loads(PROFILE_FILE.read_text())
 APP = modal.App("personal-vllm")
 IMAGE = (modal.Image.from_registry("nvidia/cuda:12.9.0-devel-ubuntu22.04", add_python="3.12")
          .entrypoint([]).uv_pip_install("vllm==0.33.0")
-         .env({"HF_HOME": "/weights", "VLLM_CACHE_ROOT": "/compile"}))
+         .env({"HF_HOME": "/weights", "VLLM_CACHE_ROOT": "/compile"})
+         .add_local_file(str(PROFILE_FILE), "/config/profiles.json"))
 # Separate writable volumes avoid multi-writer conflicts.
 def volumes(name):
     return {"/weights": modal.Volume.from_name("personal-vllm-weights-" + name, create_if_missing=True),
