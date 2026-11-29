@@ -202,6 +202,12 @@ stopped and auto-wake enabled:
 
     bash benchmarks/smoke.sh coding-vast
 
+Chat requests accept one completion and an integer output limit from 1 to 4096.
+The bridge prefers `max_completion_tokens` when set, then `max_tokens`, and
+defaults to 4096 when both are omitted or null. Invalid JSON and invalid limits
+return HTTP 400 before a cost reservation or GPU wake. Modal result redirects
+use GET and must stay on the original HTTPS host and port.
+
 On first request the bridge reserves a bounded lease, starts the selected
 VM, scales the chosen deployment and waits for readiness. It streams vLLM's
 response. The idle watchdog scales down and stops the VM, or forcibly ends
