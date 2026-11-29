@@ -56,8 +56,8 @@ required if the VPS/controller is down.
 
 Model card recommendations are not verified launch results. See
 [profiles](models/profiles.json). Only one Vast model is active at a time.
-The controller deliberately rejects conflicting requests. Do not select
-large-vast on a two-GPU host. Adjust the profile and deployment together.
+The controller rejects conflicting requests and profiles exceeding VAST_GPU_COUNT.
+Set the actual physical GPU count before enabling auto-wake. Adjust the profile and deployment together.
 
 ## 1. Local prerequisites
 
@@ -242,9 +242,10 @@ cost. Do not claim Opus parity from model card scores.
 ## 9. Budget and teardown
 
 Modal and Vast budgets are separate. Configure actual workspace limits and
-prepaid balance where possible. The bridge pessimistically reserves per
-Modal request and per Vast lease; reservations persist on disk and are never
-automatically refunded. It may refuse requests before actual credits run out.
+prepaid balance where possible. The bridge reserves pessimistically per Modal request and per Vast lease.
+Completed Modal requests settle to measured wall time plus a two-minute buffer;
+failed requests retain the full reservation. Vast reservations are not refunded.
+These estimates can overcount concurrency and persist on disk. It may refuse requests before actual credits run out.
 The settings are an admission limit, not a provider hard cap. Adjust only
 after reconciling the actual invoice. Storage and taxes are outside estimates.
 No automatic cross-provider fallback by default.
