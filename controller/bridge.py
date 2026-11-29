@@ -217,13 +217,21 @@ async def completion(name: str, request: Request):
     global ACTIVE, LAST
     auth(request)
     p = profile(name)
-    data = await request.json()
+    try:
+        data = await request.json()
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid JSON body") from exc
     if not isinstance(data, dict):
         raise HTTPException(400, "Expected JSON object")
-    if data.get("n", 1) != 1:
+    n = data.get("n", 1)
+    if type(n) is not int or n != 1:
         raise HTTPException(400, "Only one completion per request")
-    limit = data.get("max_completion_tokens") or data.get("max_tokens") or MAX_OUTPUT
-    if not isinstance(limit, int) or not 1 <= limit <= MAX_OUTPUT:
+    limit = data.get("max_completion_tokens")
+    if limit is None:
+        limit = data.get("max_tokens")
+    if limit is None:
+        limit = MAX_OUTPUT
+    if type(limit) is not int or not 1 <= limit <= MAX_OUTPUT:
         raise HTTPException(400, "Output token limit exceeded")
     data.pop("max_completion_tokens", None)
     data["max_tokens"] = limit
@@ -267,9 +275,15 @@ async def completion(name: str, request: Request):
         for _ in range(4):
             if upstream.status_code != 303:
                 break
-            next_url = upstream.url.join(upstream.headers.get("location", ""))
-            if (not upstream.headers.get("location") or next_url.host != upstream.url.host
-                    or next_url.scheme != "https" or next_url.port != upstream.url.port or next_url.userinfo):
+            location = upstream.headers.get("location", "").strip()
+            if is_vast or not location:
+                raise HTTPException(502, "Unexpected provider redirect")
+            try:
+                next_url = upstream.url.join(location)
+            except (ValueError, httpx.InvalidURL) as exc:
+                raise HTTPException(502, "Invalid provider redirect") from exc
+            if (next_url.scheme != "https" or next_url.host != upstream.url.host
+                    or next_url.port != upstream.url.port or next_url.userinfo):
                 raise HTTPException(502, "Untrusted provider redirect")
             await upstream.aclose()
             upstream = await session.send(session.build_request("GET", next_url, headers=headers), stream=True)
