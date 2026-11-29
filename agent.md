@@ -51,3 +51,6 @@ dependencies and immutable digests. Do not run commands against employer data.
 The requested outcome is a working system, not a months-long roadmap. Prioritize
 end-to-end functionality and protect the budget.
 
+
+Keep request validation ahead of GPU admission and keep Modal proxy credentials
+within the configured HTTPS origin when polling for results.
