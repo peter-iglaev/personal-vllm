@@ -18,7 +18,7 @@ kubectl -n inference create configmap bridge-code --from-file=controller/bridge.
 kubectl -n inference create configmap profiles --from-file=models/profiles.json --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n inference create configmap gateway-config --from-file=gateway/config.yaml --dry-run=client -o yaml | kubectl apply -f -
 # Do not reapply zero replica manifests over an active managed GPU lease.
-for p in coding-vast fast-vast large-vast; do
+for p in quality-vast coding-vast fast-vast large-vast; do
   if kubectl -n inference get deployment "$p" >/dev/null 2>&1; then
     test "$(kubectl -n inference get deployment "$p" -o jsonpath='{.spec.replicas}')" = 0 || { echo "Stop GPU lease before redeploy"; exit 1; }
   fi

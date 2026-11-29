@@ -13,7 +13,7 @@ jobs:
       - uses: azure/setup-kubectl@v4
         with:
           version: v1.35.0
-      - run: pip install pyyaml pytest
+      - run: pip install -r requirements-dev.txt
       - run: make validate
-      - run: pytest -q tests
+      - run: python -m pytest -q tests
 

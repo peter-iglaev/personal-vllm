@@ -2,7 +2,7 @@
 
 Self-hosted, multi-model and multi-provider LLM inference for daily use and
 hands-on AI infrastructure engineering. One engine: **vLLM**. No external
-LLM inference providers. Target personal spend: USD 20–30/month, plus any
+LLM inference providers. Target personal spend: USD 20/month including fixed costs, plus any
 verified free Modal credits. No notebooks or simulated GPUs.
 
 ## Architecture
@@ -21,6 +21,7 @@ flowchart TD
   B --> V[Vast KVM GPU worker: vLLM]
   M --> M1[General: one GPU]
   M --> M2[Coding: two GPUs, TP2]
+  V --> V0[Quality: one RTX 5090]
   V --> V1[Coding or fast: two GPUs, TP2]
   V --> V2[Large: four GPUs, TP4]
   B -. start / stop dedicated VM .-> V
@@ -50,6 +51,7 @@ required if the VPS/controller is down.
 | --- | --- | --- | --- |
 | general | Qwen3.8-27B AWQ | Modal L40S | 1 / 1 |
 | coding | Nanbeige4.3-33B INT4 | Modal 2 A10 | 2 / 1 |
+| quality-vast | same Qwen3.8-27B AWQ | Vast RTX 5090 32 GB | 1 / 1 |
 | coding-vast | same Nanbeige | Vast 2 RTX 3090 | 2 / 1 |
 | fast-vast | Qwen3.6-35B-A3B AWQ | Vast 2 RTX 3090 | 2 / 1 |
 | large-vast | GPT-OSS 120B MXFP4 | dedicated 4-GPU 96 GB host | 4 / 1 |
@@ -145,6 +147,7 @@ clone the repo and run:
 On master:
 
     kubectl get nodes -o wide
+    # On previously joined workers, label the verified GPU node nvidia.com/gpu.present=true.
     make gpu-plugin
     kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu'
 
@@ -200,7 +203,7 @@ Inspect first-token latency, response, actual provider costs and idle shutdown.
 The Vast profiles are available after the dedicated worker has been prepared,
 stopped and auto-wake enabled:
 
-    bash benchmarks/smoke.sh coding-vast
+    bash benchmarks/smoke.sh quality-vast
 
 On first request the bridge reserves a bounded lease, starts the selected
 VM, scales the chosen deployment and waits for readiness. It streams vLLM's
@@ -211,7 +214,7 @@ verify provider state. Never bypass it for normal use.
 
 ## 7. Parallelism and advanced serving
 
-- TP: default two GPUs on one machine, each holding weight shards. Check
+- TP: optional two GPUs on one machine, each holding weight shards. Check
   topology and NCCL transport, avoid PCIe bottlenecks.
 - PP: split transformer layers between hosts using Ray/KubeRay. An opt-in
   [two-host Helm profile](distributed/pp-values.yaml) and render/deploy script
@@ -244,7 +247,7 @@ cost. Do not claim Opus parity from model card scores.
 
 ## 9. Budget and teardown
 
-Modal and Vast budgets are separate. Configure actual workspace limits and
+The bridge enforces per-provider estimates and a shared MONTHLY_COMPUTE_LIMIT in the same ledger. Configure actual workspace limits and
 prepaid balance where possible. The bridge reserves pessimistically per Modal request and per Vast lease.
 Completed Modal requests settle to measured wall time plus a two-minute buffer;
 failed requests retain the full reservation. Vast reservations are not refunded.
