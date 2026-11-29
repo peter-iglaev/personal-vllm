@@ -1,0 +1,36 @@
+# Opt-in experiment: two separate hosts, two GPUs each. Do not enable by default.
+# v0.17.1 is the upstream tutorial's pinned image with Ray installed.
+# Use a public baseline supported by this engine version; change only after validation.
+servingEngineSpec:
+  runtimeClassName: nvidia
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: gpu
+      effect: NoSchedule
+  modelSpec:
+    - name: gpt-oss-120b-pp
+      repository: vllm/vllm-openai
+      tag: v0.17.1
+      modelURL: openai/gpt-oss-120b
+      replicaCount: 1
+      requestCPU: 4
+      requestMemory: 32Gi
+      requestGPU: 2
+      shmSize: 8Gi
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: personal-vllm.io/role
+              operator: In
+              values: [gpu]
+      vllmConfig:
+        tensorParallelSize: 2
+        pipelineParallelSize: 2
+        maxModelLen: 8192
+      raySpec:
+        enabled: true
+        headNode:
+          requestCPU: 4
+          requestMemory: 32Gi
+          requestGPU: 2
+  # Keep separate from the standard deployment and budget controller.
