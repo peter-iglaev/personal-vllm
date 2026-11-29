@@ -8,7 +8,19 @@ profile on suitable hardware; never schedule it on the two-card host.
 ## TP + PP across physical hosts (Ray)
 
 Use two dedicated GPU nodes on the same fast private network, each with two GPUs.
-Do not split a single model across Modal and Vast. Install KubeRay and use the
+Do not split a single model across Modal and Vast.
+A ready-to-render candidate Helm profile is included in pp-values.yaml.
+Run from the repository root:
+
+    bash scripts/pp-experiment.sh render
+
+Only after approving the cost of both hosts and verifying the rendered manifest:
+
+    APPROVE_GPU_EXPERIMENT=yes bash scripts/pp-experiment.sh deploy
+    kubectl -n inference-pp get pods -o wide
+
+After testing: helm uninstall distributed -n inference-pp, then stop both VMs.
+The Ray profile is isolated from the default single-VM controller. Install KubeRay and use the
 upstream production-stack chart example:
 
     helm repo add kuberay https://ray-project.github.io/kuberay-helm/
