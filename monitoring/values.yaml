@@ -1,0 +1,23 @@
+grafana:
+  enabled: true
+  nodeSelector: {personal-vllm.io/role: control}
+  persistence:
+    enabled: true
+    storageClassName: local-path
+    size: 2Gi
+prometheus:
+  prometheusSpec:
+    nodeSelector: {personal-vllm.io/role: control}
+    retention: 3d
+    resources:
+      requests: {memory: 512Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 5Gi}
+alertmanager:
+  enabled: false
+

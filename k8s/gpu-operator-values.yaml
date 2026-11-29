@@ -1,0 +1,15 @@
+# Alternative to the standalone device plugin, not an additional installation.
+# Assumes host NVIDIA drivers and Container Toolkit have already been installed.
+driver:
+  enabled: false
+toolkit:
+  enabled: false
+operator:
+  defaultRuntime: containerd
+daemonsets:
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: gpu
+      effect: NoSchedule
+

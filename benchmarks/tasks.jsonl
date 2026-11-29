@@ -1,0 +1,6 @@
+{"id":"terraform-1","prompt":"Write a Terraform module for an AWS S3 bucket with encryption, versioning and public access blocked. Include a minimal test plan.","criteria":["valid HCL","least privilege","explicit encryption","no secrets"]}
+{"id":"k8s-1","prompt":"A Kubernetes Deployment has Pending pods with Insufficient nvidia.com/gpu. Give a systematic investigation with kubectl commands.","criteria":["allocatable vs requests","device plugin","taints","node selectors"]}
+{"id":"python-1","prompt":"Implement a Python async retry function with bounded exponential backoff, cancellation propagation and tests.","criteria":["bounded retry","cancellation","tests"]}
+{"id":"security-1","prompt":"Design credential rotation for a private inference gateway and describe how to avoid secrets in Git and logs.","criteria":["secret storage","revocation","least privilege"]}
+{"id":"agent-1","prompt":"Given an unavailable model endpoint and a fixed monthly GPU budget, propose an incident runbook without launching additional GPUs.","criteria":["no surprise spend","logs and health","rollback","clear escalation"]}
+

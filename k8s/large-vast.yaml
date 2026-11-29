@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: large-vast, namespace: inference}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: large-vast}}
+  template:
+    metadata: {labels: {app: large-vast}}
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      nodeSelector: {personal-vllm.io/role: gpu, personal-vllm.io/provider: vast}
+      tolerations:
+        - {key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}
+      containers:
+        - name: vllm
+          image: ${VLLM_IMAGE}
+          args: ["--model","openai/gpt-oss-120b","--served-model-name","large","--host","0.0.0.0","--port","8000","--tensor-parallel-size","4","--pipeline-parallel-size","1","--max-model-len","8192","--gpu-memory-utilization","0.88","--max-num-seqs","4","--enable-prefix-caching","--enable-auto-tool-choice","--tool-call-parser","openai"]
+          resources:
+            limits:
+              nvidia.com/gpu: 4
+          ports: [{containerPort: 8000}]
+          startupProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: weights, mountPath: /root/.cache/huggingface}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: weights
+          hostPath: {path: /opt/personal-vllm/models, type: DirectoryOrCreate}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 8Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: large-vast, namespace: inference, labels: {app: large-vast, monitoring: vllm}}
+spec:
+  selector: {app: large-vast}
+  ports: [{name: http, port: 8000, targetPort: 8000}]
+

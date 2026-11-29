@@ -1,0 +1,17 @@
+# EXAMPLE ONLY: add these entries to gateway/config.yaml if both providers
+# are deliberately enabled. Same alias enables request-level balancing.
+model_list:
+  - model_name: coding-balanced
+    litellm_params:
+      model: openai/coding
+      api_base: http://bridge:8080/coding/v1
+      api_key: os.environ/BRIDGE_KEY
+  - model_name: coding-balanced
+    litellm_params:
+      model: openai/coding
+      api_base: http://bridge:8080/coding-vast/v1
+      api_key: os.environ/BRIDGE_KEY
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 0
+

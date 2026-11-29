@@ -1,0 +1,9 @@
+runtimeClassName: nvidia
+nodeSelector:
+  personal-vllm.io/role: gpu
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: gpu
+    effect: NoSchedule
+

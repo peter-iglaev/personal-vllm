@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: fast-vast, namespace: inference}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: fast-vast}}
+  template:
+    metadata: {labels: {app: fast-vast}}
+    spec:
+      automountServiceAccountToken: false
+      runtimeClassName: nvidia
+      nodeSelector: {personal-vllm.io/role: gpu, personal-vllm.io/provider: vast}
+      tolerations:
+        - {key: dedicated, operator: Equal, value: gpu, effect: NoSchedule}
+      containers:
+        - name: vllm
+          image: ${VLLM_IMAGE}
+          args: ["--model","QuantTrio/Qwen3.6-35B-A3B-AWQ","--served-model-name","fast","--host","0.0.0.0","--port","8000","--tensor-parallel-size","2","--pipeline-parallel-size","1","--max-model-len","16384","--gpu-memory-utilization","0.88","--max-num-seqs","4","--enable-prefix-caching","--reasoning-parser","qwen3","--enable-auto-tool-choice","--tool-call-parser","qwen3_xml"]
+          resources:
+            limits:
+              nvidia.com/gpu: 2
+          ports: [{containerPort: 8000}]
+          startupProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: weights, mountPath: /root/.cache/huggingface}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: weights
+          hostPath: {path: /opt/personal-vllm/models, type: DirectoryOrCreate}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 8Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: fast-vast, namespace: inference, labels: {app: fast-vast, monitoring: vllm}}
+spec:
+  selector: {app: fast-vast}
+  ports: [{name: http, port: 8000, targetPort: 8000}]
+

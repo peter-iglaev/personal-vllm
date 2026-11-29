@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bridge
+  namespace: inference
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: bridge}}
+  template:
+    metadata: {labels: {app: bridge}}
+    spec:
+      serviceAccountName: bridge
+      nodeSelector: {personal-vllm.io/role: control}
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: bridge
+          image: python:3.12-slim
+          command: ["/bin/sh", "-ec"]
+          args: ["pip install --no-cache-dir -r /code/requirements.txt && exec uvicorn bridge:app --app-dir /code --host 0.0.0.0 --port 8080 --workers 1"]
+          envFrom:
+            - secretRef: {name: platform-secrets}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: code, mountPath: /code, readOnly: true}
+            - {name: profiles, mountPath: /config, readOnly: true}
+            - {name: ledger, mountPath: /data}
+      volumes:
+        - name: code
+          configMap: {name: bridge-code}
+        - name: profiles
+          configMap: {name: profiles}
+        - name: ledger
+          persistentVolumeClaim: {claimName: bridge-ledger}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: bridge, namespace: inference}
+spec:
+  selector: {app: bridge}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: litellm, namespace: inference}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: litellm}}
+  template:
+    metadata: {labels: {app: litellm}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {personal-vllm.io/role: control}
+      containers:
+        - name: litellm
+          image: ${LITELLM_IMAGE}
+          args: ["--config", "/app/config.yaml", "--port", "4000"]
+          env:
+            - name: GATEWAY_KEY
+              valueFrom: {secretKeyRef: {name: platform-secrets, key: GATEWAY_KEY}}
+            - name: BRIDGE_KEY
+              valueFrom: {secretKeyRef: {name: platform-secrets, key: BRIDGE_KEY}}
+          ports: [{containerPort: 4000}]
+          volumeMounts:
+            - {name: config, mountPath: /app/config.yaml, subPath: config.yaml, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: gateway-config}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: litellm, namespace: inference}
+spec:
+  selector: {app: litellm}
+  ports: [{port: 4000, targetPort: 4000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: webui, namespace: inference}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: webui}}
+  template:
+    metadata: {labels: {app: webui}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {personal-vllm.io/role: control}
+      containers:
+        - name: webui
+          image: ${WEBUI_IMAGE}
+          ports: [{containerPort: 8080}]
+          env:
+            - {name: ENABLE_OLLAMA_API, value: "false"}
+            - {name: ENABLE_OPENAI_API, value: "true"}
+            - {name: ENABLE_OPENAI_API_PASSTHROUGH, value: "false"}
+            - {name: OPENAI_API_BASE_URL, value: "http://litellm:4000/v1"}
+            - {name: ENABLE_SIGNUP, value: "true"}
+            - {name: ENABLE_PERSISTENT_CONFIG, value: "false"}
+            - {name: ENABLE_TITLE_GENERATION, value: "false"}
+            - {name: ENABLE_TAGS_GENERATION, value: "false"}
+            - {name: ENABLE_FOLLOW_UP_GENERATION, value: "false"}
+            - {name: WEBUI_AUTH, value: "true"}
+            - name: OPENAI_API_KEY
+              valueFrom: {secretKeyRef: {name: platform-secrets, key: GATEWAY_KEY}}
+            - name: WEBUI_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: platform-secrets, key: WEBUI_SECRET_KEY}}
+          volumeMounts:
+            - {name: data, mountPath: /app/backend/data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: webui-data}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: webui, namespace: inference}
+spec:
+  selector: {app: webui}
+  ports: [{port: 8080, targetPort: 8080}]
+

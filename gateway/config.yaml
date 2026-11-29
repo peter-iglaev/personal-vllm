@@ -1,0 +1,36 @@
+model_list:
+  - model_name: general
+    litellm_params:
+      model: openai/general
+      api_base: http://bridge:8080/general/v1
+      api_key: os.environ/BRIDGE_KEY
+  - model_name: coding
+    litellm_params:
+      model: openai/coding
+      api_base: http://bridge:8080/coding/v1
+      api_key: os.environ/BRIDGE_KEY
+  - model_name: coding-vast
+    litellm_params:
+      model: openai/coding
+      api_base: http://bridge:8080/coding-vast/v1
+      api_key: os.environ/BRIDGE_KEY
+  - model_name: fast-vast
+    litellm_params:
+      model: openai/fast
+      api_base: http://bridge:8080/fast-vast/v1
+      api_key: os.environ/BRIDGE_KEY
+  - model_name: large-vast
+    litellm_params:
+      model: openai/large
+      api_base: http://bridge:8080/large-vast/v1
+      api_key: os.environ/BRIDGE_KEY
+router_settings:
+  routing_strategy: simple-shuffle
+  timeout: 1200
+  num_retries: 0
+general_settings:
+  master_key: os.environ/GATEWAY_KEY
+litellm_settings:
+  telemetry: false
+  request_timeout: 1200
+
