@@ -17,8 +17,9 @@ for provisioning hardware are allowed.
   quality per dollar. Candidate models are not guaranteed Opus equivalents.
 - CUDA/PyTorch/NCCL, native vLLM TP, opt-in Ray/KubeRay PP, independent replicas
   for data-parallel serving. Do not shard one model across internet providers.
-- Prometheus/Grafana; optional DCGM. llm-d, LMCache, KEDA and Terraform provider
-  adapters are explicit extensions, not falsely claimed as completed.
+- Prometheus/Grafana; optional DCGM. llm-d, LMCache, KEDA and automatic GPU provisioning are explicit extensions,
+  not falsely claimed as completed. Optional CPU VPS Terraform and PP Helm
+  configurations are included but must be validated before use.
 
 ## Spending / security
 Budget: USD 20–30 personal funds/month, separate Modal credits if available.
